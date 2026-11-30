@@ -91,6 +91,8 @@
 #include "utils/TagMonitor.h"
 #include "utils/Utils.h"
 
+#include "ext/include/CameraServiceExtFactory.h"
+
 #ifdef CAMERA_NEEDS_CLIENT_INFO_LIB
 #include <vendor/oneplus/hardware/camera/1.0/IOnePlusCameraProvider.h>
 #endif
@@ -263,6 +265,7 @@ void CameraService::onFirstRef()
     res = enumerateProviders();
     if (res == OK) {
         mInitialized = true;
+        CameraServiceExtFactory::setCameraServiceInstance(sp<CameraService>::fromExisting(this));
     }
 
     mUidPolicy = new UidPolicy(this);
@@ -2625,6 +2628,17 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const std::str
 
     sCurrPackageName = clientPackageName;
 
+    // Stock Oplus CameraService runs its intelligent eviction/wait logic before
+    // taking mServiceLock. This gives a client that is still closing time to
+    // release the camera before the new client reaches the HAL open.
+    const int extConnectStatus = CameraServiceExtFactory::beforeConnect(
+            String8(cameraId.c_str()), String16(clientPackageName.c_str()), shimUpdateOnly);
+    if (extConnectStatus != NO_ERROR) {
+        return STATUS_ERROR_FMT(extConnectStatus,
+                "Oplus CameraService extension rejected camera \"%s\" for \"%s\"",
+                cameraId.c_str(), clientPackageName.c_str());
+    }
+
     {
         // Acquire mServiceLock and prevent other clients from connecting
         std::unique_ptr<AutoConditionLock> lock =
@@ -2882,6 +2896,12 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const std::str
         } else {
             // Otherwise, add client to active clients list
             finishConnectLocked(client, partial, oomScoreOffset, systemNativeClient);
+
+            CameraServiceExtFactory::afterConnect(
+                    String8(cameraId.c_str()), String16(clientPackageName.c_str()),
+                    shimUpdateOnly, static_cast<BasicClient*>(client.get()), client.get(),
+                    mCameraProviderManager->getProviderTagIdLocked(cameraId),
+                    static_cast<int>(effectiveApiLevel));
         }
 
         client->setImageDumpMask(mImageDumpMask);
@@ -4171,6 +4191,7 @@ void CameraService::logServiceError(const std::string &msg, int errorCode) {
 status_t CameraService::onTransact(uint32_t code, const Parcel& data, Parcel* reply,
         uint32_t flags) {
 
+    ALOGI("CameraService::onTransact: code=0x%x (%d)", code, code);
     // Permission checks
     switch (code) {
         case SHELL_COMMAND_TRANSACTION: {
@@ -4197,6 +4218,11 @@ status_t CameraService::onTransact(uint32_t code, const Parcel& data, Parcel* re
             }
             return NO_ERROR;
         }
+    }
+
+    // Let the extension handle it first
+    if (CameraServiceExtFactory::onTransact(code, data, reply, flags) == 0) {
+        return NO_ERROR;
     }
 
     return BnCameraService::onTransact(code, data, reply, flags);
@@ -4406,6 +4432,9 @@ binder::Status CameraService::BasicClient::disconnect() {
             getCallingUid(),
             getCallingPid());
     }
+
+    CameraServiceExtFactory::afterDisconnect(
+            String8(mCameraIdStr.c_str()), String16(getPackageName().c_str()), sCameraService);
 
     return res;
 }

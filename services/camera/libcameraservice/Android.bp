@@ -213,6 +213,8 @@ cc_library {
         "utils/LatencyHistogram.cpp",
         "utils/Utils.cpp",
         "utils/VirtualDeviceCameraIdMapper.cpp",
+        "ext/ICameraServiceExt.cpp",
+        "ext/CameraServiceExtFactory.cpp",
     ],
 
     header_libs: [
@@ -246,6 +248,7 @@ cc_library {
     include_dirs: [
         "system/media/private/camera/include",
         "frameworks/native/include/media/openmax",
+        "frameworks/av/services/camera/libcameraservice/ext/include",
     ],
 
     export_include_dirs: ["."],
@@ -265,6 +268,9 @@ cc_library {
     }) + select(soong_config_variable("camera", "needs_client_info_lib_oplus"), {
         true: ["-DCAMERA_NEEDS_CLIENT_INFO_LIB_OPLUS"],
         false: [],
+        default: [],
+    }) + select(soong_config_variable("cameraservice", "allow_nonincreasing_timestamps"), {
+        any @ value: ["-DALLOW_NONINCREASING_TIMESTAMPS"],
         default: [],
     }) + select(soong_config_variable("camera", "disable_torch_control"), {
         true: ["-DDISABLE_TORCH_CONTROL"],
